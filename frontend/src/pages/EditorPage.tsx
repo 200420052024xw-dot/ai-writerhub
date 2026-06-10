@@ -1215,15 +1215,29 @@ export function EditorPage({
   const writeToClipboard = async (type: "markdown" | "plain") => {
     if (!editor) return;
     try {
+      let text: string;
       if (type === "markdown") {
         const body = htmlToMarkdown(editor.getHTML());
         const title = documentTitle.trim();
-        const md = title ? `# ${title}${body ? `\n\n${body}` : ""}` : body;
-        await navigator.clipboard.writeText(md);
+        text = title ? `# ${title}${body ? `\n\n${body}` : ""}` : body;
       } else {
         const body = editor.getText();
         const title = documentTitle.trim();
-        await navigator.clipboard.writeText(title ? `${title}${body ? `\n\n${body}` : ""}` : body);
+        text = title ? `${title}${body ? `\n\n${body}` : ""}` : body;
+      }
+      if (navigator.clipboard && window.isSecureContext) {
+        await navigator.clipboard.writeText(text);
+      } else {
+        const textarea = document.createElement("textarea");
+        textarea.value = text;
+        textarea.style.position = "fixed";
+        textarea.style.left = "-9999px";
+        textarea.style.top = "-9999px";
+        document.body.appendChild(textarea);
+        textarea.focus();
+        textarea.select();
+        document.execCommand("copy");
+        document.body.removeChild(textarea);
       }
       setCopyState("done");
     } catch {
