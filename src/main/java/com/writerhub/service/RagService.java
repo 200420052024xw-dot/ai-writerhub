@@ -68,7 +68,7 @@ public class RagService {
             }
 
             StringBuilder fullContent = new StringBuilder();
-            try (BufferedReader reader = new BufferedReader(new InputStreamReader(resource.getInputStream()))) {
+            try (BufferedReader reader = new BufferedReader(new InputStreamReader(resource.getInputStream(), "UTF-8"))) {
                 String line;
                 while ((line = reader.readLine()) != null) {
                     if (!line.startsWith("data: ")) continue;
