@@ -18,4 +18,6 @@ public interface ChatMessageRepository extends JpaRepository<ChatMessage, String
     void deleteByUserId(String userId);
 
     void deleteByUserIdAndDocumentId(String userId, String documentId);
+
+    void deleteByDocumentId(String documentId);
 }

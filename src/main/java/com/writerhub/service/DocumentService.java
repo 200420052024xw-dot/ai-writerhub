@@ -15,6 +15,7 @@ import com.writerhub.exception.BusinessException;
 import com.writerhub.exception.ResourceNotFoundException;
 import com.writerhub.repository.DocumentParagraphRepository;
 import com.writerhub.repository.DocumentRepository;
+import com.writerhub.repository.ChatMessageRepository;
 import com.writerhub.security.UserContext;
 import com.writerhub.util.ContentHashUtil;
 import org.springframework.http.HttpStatus;
@@ -36,6 +37,7 @@ public class DocumentService {
 
     private final DocumentRepository documentRepository;
     private final DocumentParagraphRepository paragraphRepository;
+    private final ChatMessageRepository chatMessageRepository;
     private final ContentHashUtil contentHashUtil;
     private final ObjectMapper objectMapper;
 
@@ -44,9 +46,11 @@ public class DocumentService {
     private static final Pattern LATIN_PATTERN = Pattern.compile("[A-Za-z]");
 
     public DocumentService(DocumentRepository documentRepository, DocumentParagraphRepository paragraphRepository,
+                           ChatMessageRepository chatMessageRepository,
                            ContentHashUtil contentHashUtil, ObjectMapper objectMapper) {
         this.documentRepository = documentRepository;
         this.paragraphRepository = paragraphRepository;
+        this.chatMessageRepository = chatMessageRepository;
         this.contentHashUtil = contentHashUtil;
         this.objectMapper = objectMapper;
     }
@@ -270,6 +274,7 @@ public class DocumentService {
 
     @Transactional
     public void deleteDocument(String documentId) {
+        chatMessageRepository.deleteByDocumentId(documentId);
         paragraphRepository.deleteByDocumentId(documentId);
         documentRepository.deleteById(documentId);
     }

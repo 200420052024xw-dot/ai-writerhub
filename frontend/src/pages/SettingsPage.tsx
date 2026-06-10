@@ -32,6 +32,7 @@ export function SettingsPage() {
   const [trashDocs, setTrashDocs] = useState<TrashedDocument[]>([]);
   const [trashLoading, setTrashLoading] = useState(false);
   const [trashMessage, setTrashMessage] = useState("");
+  const [trashMessageState, setTrashMessageState] = useState<"ok" | "failed">("ok");
   const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
 
   const selectProvider = (providerId: ModelProviderId) => {
@@ -135,10 +136,12 @@ export function SettingsPage() {
   const handleRestore = async (documentId: string) => {
     try {
       await restoreDocument(documentId);
+      setTrashMessageState("ok");
       setTrashMessage("已恢复");
       window.setTimeout(() => setTrashMessage(""), 2000);
       await loadTrash();
     } catch {
+      setTrashMessageState("failed");
       setTrashMessage("恢复失败");
     }
   };
@@ -147,10 +150,12 @@ export function SettingsPage() {
     try {
       await permanentDeleteDocument(documentId);
       setConfirmDeleteId(null);
+      setTrashMessageState("ok");
       setTrashMessage("已永久删除");
       window.setTimeout(() => setTrashMessage(""), 2000);
       await loadTrash();
     } catch {
+      setTrashMessageState("failed");
       setTrashMessage("删除失败");
     }
   };
@@ -431,7 +436,7 @@ export function SettingsPage() {
                     ))}
                   </div>
                 )}
-                {trashMessage && <div className="trash-message">{trashMessage}</div>}
+                {trashMessage && <div className={`trash-message ${trashMessageState}`}>{trashMessage}</div>}
               </>
             )}
           </section>

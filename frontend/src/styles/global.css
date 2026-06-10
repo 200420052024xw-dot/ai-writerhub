@@ -4978,6 +4978,12 @@ button:disabled {
   border: 1px solid #bbf7d0;
 }
 
+.trash-message.failed {
+  color: #b91c1c;
+  background: #fef2f2;
+  border: 1px solid #fecaca;
+}
+
 /* Modal Overlay (shared) */
 .modal-overlay {
   position: fixed;
