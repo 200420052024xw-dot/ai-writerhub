@@ -142,6 +142,14 @@ public class TranslationService {
         return requestedModel;
     }
 
+    private String normalizeBaseUrl(String baseUrl) {
+        String url = baseUrl.trim().replaceAll("/+$", "");
+        if (!url.endsWith("/v1")) {
+            url = url + "/v1";
+        }
+        return url;
+    }
+
     private String callTranslationApi(String prompt, String model, String apiKey, String baseUrl) {
         HttpHeaders headers = new HttpHeaders();
         headers.setContentType(MediaType.APPLICATION_JSON);
@@ -154,7 +162,7 @@ public class TranslationService {
         );
 
         HttpEntity<Map<String, Object>> entity = new HttpEntity<>(requestBody, headers);
-        String url = baseUrl + "/chat/completions";
+        String url = normalizeBaseUrl(baseUrl) + "/chat/completions";
 
         ResponseEntity<String> response = restTemplate.exchange(url, HttpMethod.POST, entity, String.class);
 
@@ -184,7 +192,7 @@ public class TranslationService {
         );
 
         HttpEntity<Map<String, Object>> entity = new HttpEntity<>(requestBody, headers);
-        String url = baseUrl + "/chat/completions";
+        String url = normalizeBaseUrl(baseUrl) + "/chat/completions";
 
         try {
             ResponseEntity<String> response = restTemplate.exchange(url, HttpMethod.POST, entity, String.class);

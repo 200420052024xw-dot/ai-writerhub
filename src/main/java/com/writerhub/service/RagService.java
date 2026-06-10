@@ -41,7 +41,7 @@ public class RagService {
             // Call AI with the question
             String systemPrompt = "你是一个智能写作助手，根据用户的问题提供有帮助的回答。";
 
-            String url = baseUrl.endsWith("/") ? baseUrl + "chat/completions" : baseUrl + "/chat/completions";
+            String url = normalizeBaseUrl(baseUrl) + "/chat/completions";
 
             HttpHeaders headers = new HttpHeaders();
             headers.setContentType(MediaType.APPLICATION_JSON);
@@ -103,5 +103,13 @@ public class RagService {
         } catch (Exception e) {
             emitter.completeWithError(e);
         }
+    }
+
+    private String normalizeBaseUrl(String baseUrl) {
+        String url = baseUrl.trim().replaceAll("/+$", "");
+        if (!url.endsWith("/v1")) {
+            url = url + "/v1";
+        }
+        return url;
     }
 }

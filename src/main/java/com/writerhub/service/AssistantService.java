@@ -195,7 +195,7 @@ public class AssistantService {
         );
 
         HttpEntity<Map<String, Object>> entity = new HttpEntity<>(requestBody, headers);
-        String url = baseUrl + "/chat/completions";
+        String url = normalizeBaseUrl(baseUrl) + "/chat/completions";
 
         ResponseEntity<String> response = restTemplate.exchange(url, HttpMethod.POST, entity, String.class);
 
@@ -225,7 +225,7 @@ public class AssistantService {
         );
 
         HttpEntity<Map<String, Object>> entity = new HttpEntity<>(requestBody, headers);
-        String url = baseUrl + "/chat/completions";
+        String url = normalizeBaseUrl(baseUrl) + "/chat/completions";
 
         try {
             ResponseEntity<String> response = restTemplate.exchange(url, HttpMethod.POST, entity, String.class);
@@ -263,5 +263,13 @@ public class AssistantService {
             log.error("流式AI助手API调用异常", e);
             throw new BusinessException("AI助手服务暂时不可用", HttpStatus.SERVICE_UNAVAILABLE);
         }
+    }
+
+    private String normalizeBaseUrl(String baseUrl) {
+        String url = baseUrl.trim().replaceAll("/+$", "");
+        if (!url.endsWith("/v1")) {
+            url = url + "/v1";
+        }
+        return url;
     }
 }

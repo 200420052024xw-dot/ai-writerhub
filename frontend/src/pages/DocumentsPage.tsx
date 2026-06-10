@@ -118,7 +118,7 @@ export function DocumentsPage() {
   }, [historyMenuId]);
   const [loading, setLoading] = useState(false);
   const [message, setMessage] = useState("");
-  const availableDocuments = documents.filter((doc) => doc.rag_status === "indexed" || doc.rag_status === "outdated" || doc.rag_status === "failed");
+  const availableDocuments = documents.filter((doc) => doc.rag_status === "indexed" || doc.rag_status === "outdated" || doc.rag_status === "failed" || doc.rag_status === "not_indexed");
   const latestAnswer = useMemo(() => chatTurns.at(-1)?.answer ?? answer, [answer, chatTurns]);
   const ragSettings = loadRagSettings();
   const ragStrategyLabel = `${ragSettings.embeddingSource === "api" ? "API 向量模型" : "默认向量模型"} / ${ragSettings.recallStrategy === "hybrid" ? "BM25 + Vector 混合召回" : "默认召回"}${ragSettings.enableRerank ? " / 启用重排" : ""}`;

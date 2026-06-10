@@ -51,8 +51,16 @@ public class TranslateController {
         return ResponseEntity.ok(List.of());
     }
 
+    private String normalizeBaseUrl(String baseUrl) {
+        String url = baseUrl.trim().replaceAll("/+$", "");
+        if (!url.endsWith("/v1")) {
+            url = url + "/v1";
+        }
+        return url;
+    }
+
     private String callAi(String apiKey, String baseUrl, String model, String systemPrompt, String userMessage) {
-        String url = baseUrl.endsWith("/") ? baseUrl + "chat/completions" : baseUrl + "/chat/completions";
+        String url = normalizeBaseUrl(baseUrl) + "/chat/completions";
 
         HttpHeaders headers = new HttpHeaders();
         headers.setContentType(MediaType.APPLICATION_JSON);
