@@ -1225,9 +1225,16 @@ export function EditorPage({
         const title = documentTitle.trim();
         text = title ? `${title}${body ? `\n\n${body}` : ""}` : body;
       }
+      let copied = false;
       if (navigator.clipboard && window.isSecureContext) {
-        await navigator.clipboard.writeText(text);
-      } else {
+        try {
+          await navigator.clipboard.writeText(text);
+          copied = true;
+        } catch {
+          // Clipboard API 失败，回退到 execCommand
+        }
+      }
+      if (!copied) {
         const textarea = document.createElement("textarea");
         textarea.value = text;
         textarea.style.position = "fixed";
