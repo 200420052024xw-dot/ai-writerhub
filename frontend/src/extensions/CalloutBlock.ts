@@ -53,10 +53,20 @@ export const CalloutBlock = Node.create({
     return {
       setCallout:
         () =>
-        ({ commands, state }) => {
+        ({ tr, state, dispatch, commands }) => {
           for (let depth = state.selection.$from.depth; depth > 0; depth -= 1) {
-            const name = state.selection.$from.node(depth).type.name;
-            if (name === "callout" || name === "toggle") return false;
+            const node = state.selection.$from.node(depth);
+            const name = node.type.name;
+            if (name === "callout") {
+              const from = state.selection.$from.before(depth);
+              const to = state.selection.$from.after(depth);
+              tr.replaceWith(from, to, node.content);
+              if (dispatch) dispatch(tr);
+              return true;
+            }
+            if (name === "toggle") {
+              return false;
+            }
           }
           return commands.wrapIn(this.name);
         },
