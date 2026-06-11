@@ -53,10 +53,10 @@ public class TranslateController {
 
     private String normalizeBaseUrl(String baseUrl) {
         String url = baseUrl.trim().replaceAll("/+$", "");
-        if (!url.endsWith("/v1")) {
-            url = url + "/v1";
+        if (url.matches(".*/v\\d+$")) {
+            return url;
         }
-        return url;
+        return url + "/v1";
     }
 
     private String callAi(String apiKey, String baseUrl, String model, String systemPrompt, String userMessage) {

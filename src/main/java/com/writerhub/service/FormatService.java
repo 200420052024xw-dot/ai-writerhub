@@ -63,10 +63,11 @@ public class FormatService {
 
     private String normalizeBaseUrl(String baseUrl) {
         String url = baseUrl.trim().replaceAll("/+$", "");
-        if (!url.endsWith("/v1")) {
-            url = url + "/v1";
+        // 如果 URL 已包含版本路径（/v1, /v2, /v3, /v4 等），不再追加
+        if (url.matches(".*/v\\d+$")) {
+            return url;
         }
-        return url;
+        return url + "/v1";
     }
 
     private String callAi(String apiKey, String baseUrl, String model, String systemPrompt,

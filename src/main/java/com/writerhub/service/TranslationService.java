@@ -144,10 +144,10 @@ public class TranslationService {
 
     private String normalizeBaseUrl(String baseUrl) {
         String url = baseUrl.trim().replaceAll("/+$", "");
-        if (!url.endsWith("/v1")) {
-            url = url + "/v1";
+        if (url.matches(".*/v\\d+$")) {
+            return url;
         }
-        return url;
+        return url + "/v1";
     }
 
     private String callTranslationApi(String prompt, String model, String apiKey, String baseUrl) {
