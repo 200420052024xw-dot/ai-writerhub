@@ -44,6 +44,7 @@ import { loadModelSettings } from "../services/modelSettings";
 import { CalloutBlock } from "../extensions/CalloutBlock";
 import { ToggleBlock } from "../extensions/ToggleBlock";
 import { StructureFold } from "../extensions/StructureFold";
+import { NoNestedSpecialBlocks } from "../extensions/NoNestedSpecialBlocks";
 
 type CopyState = "idle" | "done" | "failed";
 type AssistantMessage = {
@@ -1053,6 +1054,7 @@ export function EditorPage({
       Underline,
       CalloutBlock,
       ToggleBlock,
+      NoNestedSpecialBlocks,
       StructureFold,
     ],
     content: initialContent,
