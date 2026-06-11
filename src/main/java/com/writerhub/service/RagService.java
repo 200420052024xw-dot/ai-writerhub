@@ -215,11 +215,57 @@ public class RagService {
     }
 
     private Set<String> extractKeywords(String text) {
-        // Split by common delimiters and filter short tokens
-        return Arrays.stream(text.split("[\\s,，.。!！?？;；:：、\\-]+"))
-                .map(String::trim)
-                .filter(w -> w.length() >= 2)
-                .collect(Collectors.toSet());
+        Set<String> keywords = new LinkedHashSet<>();
+
+        // 1. Extract words split by delimiters (for English and mixed tokens)
+        for (String token : text.split("[\\s,，.。!！?？;；:：、\\-]+")) {
+            String trimmed = token.trim();
+            if (trimmed.length() >= 2) keywords.add(trimmed);
+        }
+
+        // 2. Extract Chinese n-grams (2-4 chars) for better matching
+        List<String> chineseSegments = new ArrayList<>();
+        StringBuilder chineseBuf = new StringBuilder();
+        for (int i = 0; i < text.length(); i++) {
+            char c = text.charAt(i);
+            if (Character.UnicodeScript.of(c) == Character.UnicodeScript.HAN) {
+                chineseBuf.append(c);
+            } else {
+                if (chineseBuf.length() > 0) {
+                    chineseSegments.add(chineseBuf.toString());
+                    chineseBuf.setLength(0);
+                }
+                // Also capture alphanumeric tokens (years like 2026, 26年, etc.)
+                if (Character.isLetterOrDigit(c)) {
+                    StringBuilder alnumBuf = new StringBuilder();
+                    while (i < text.length() && Character.isLetterOrDigit(text.charAt(i))) {
+                        alnumBuf.append(text.charAt(i));
+                        i++;
+                    }
+                    i--;
+                    String alnumToken = alnumBuf.toString();
+                    if (alnumToken.length() >= 2) keywords.add(alnumToken);
+                }
+            }
+        }
+        if (chineseBuf.length() > 0) {
+            chineseSegments.add(chineseBuf.toString());
+        }
+
+        // Generate bigrams and trigrams from Chinese segments
+        for (String segment : chineseSegments) {
+            keywords.add(segment); // full segment
+            for (int len = 2; len <= Math.min(4, segment.length()); len++) {
+                for (int j = 0; j <= segment.length() - len; j++) {
+                    keywords.add(segment.substring(j, j + len));
+                }
+            }
+        }
+
+        // Remove single-character tokens that are too short to be useful
+        keywords.removeIf(w -> w.length() < 2);
+
+        return keywords;
     }
 
     private List<String> splitIntoChunks(String content, int chunkSize) {
