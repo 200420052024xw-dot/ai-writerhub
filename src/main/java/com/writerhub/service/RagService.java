@@ -15,7 +15,6 @@ import java.io.InputStreamReader;
 import java.util.*;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
-import java.util.stream.Collectors;
 
 @Service
 public class RagService {
@@ -44,25 +43,29 @@ public class RagService {
         String model = (String) chatConfig.get("model");
 
         try {
-            // 1. Retrieve relevant paragraphs from selected documents
-            List<Map<String, Object>> retrievalResults = retrieveRelevantParagraphs(documentIds, question);
+            // 1. Always fetch ALL selected documents' content as context
+            List<Map<String, Object>> retrievalResults = buildDocumentContext(documentIds);
 
-            // 2. Send retrieval event with actual results
+            // 2. Send retrieval event with results
             Map<String, Object> retrievalEvent = Map.of("type", "retrieval", "results", retrievalResults);
             emitter.send(SseEmitter.event().name("message").data(retrievalEvent));
 
-            // 3. Build system prompt with retrieved context
+            // 3. Build system prompt with document context
             StringBuilder contextBuilder = new StringBuilder();
-            contextBuilder.append("你是一个智能写作助手。请根据以下检索到的文档内容来回答用户的问题。\n");
-            contextBuilder.append("如果检索到的内容与问题相关，请基于这些内容回答，并在回答中引用对应的依据编号如 [1]、[2] 等。\n");
-            contextBuilder.append("如果检索到的内容与问题无关，请说明情况并基于你的通用知识回答。\n\n");
-            contextBuilder.append("以下是检索到的文档内容：\n");
-            for (int i = 0; i < retrievalResults.size(); i++) {
-                Map<String, Object> result = retrievalResults.get(i);
-                String title = (String) result.get("document_title");
-                String content = (String) result.get("content");
-                contextBuilder.append("[").append(i + 1).append("] 来源：").append(title).append("\n");
-                contextBuilder.append(content).append("\n\n");
+            if (retrievalResults.isEmpty()) {
+                contextBuilder.append("你是一个智能写作助手。当前没有选择任何文档，请基于你的通用知识回答用户的问题。\n");
+            } else {
+                contextBuilder.append("你是一个智能写作助手。以下是用户选择的知识库文档内容，请严格基于这些文档内容来回答用户的问题。\n");
+                contextBuilder.append("请在回答中引用对应的依据编号如 [1]、[2] 等。\n");
+                contextBuilder.append("如果文档中确实没有与问题相关的信息，再基于通用知识回答，并说明未在文档中找到相关信息。\n\n");
+                contextBuilder.append("知识库文档内容如下：\n");
+                for (int i = 0; i < retrievalResults.size(); i++) {
+                    Map<String, Object> result = retrievalResults.get(i);
+                    String title = (String) result.get("document_title");
+                    String content = (String) result.get("content");
+                    contextBuilder.append("[").append(i + 1).append("] 文档：").append(title).append("\n");
+                    contextBuilder.append(content).append("\n\n");
+                }
             }
             String systemPrompt = contextBuilder.toString();
 
@@ -131,171 +134,48 @@ public class RagService {
     }
 
     /**
-     * Simple keyword-based retrieval: fetch all paragraphs from selected documents,
-     * score them by keyword overlap with the question, and return top matches.
+     * Build document context from selected documents.
+     * When documents are selected, always include their content as context for the AI.
+     * Uses paragraphs if available, otherwise falls back to document content.
      */
-    private List<Map<String, Object>> retrieveRelevantParagraphs(List<String> documentIds, String question) {
+    private List<Map<String, Object>> buildDocumentContext(List<String> documentIds) {
         if (documentIds == null || documentIds.isEmpty()) {
             return List.of();
         }
 
-        // Collect all paragraphs from selected documents
-        List<Map<String, Object>> allParagraphs = new ArrayList<>();
+        List<Map<String, Object>> results = new ArrayList<>();
         for (String docId : documentIds) {
             Optional<Document> docOpt = documentRepository.findById(docId);
             if (docOpt.isEmpty()) continue;
             Document doc = docOpt.get();
 
+            // Try paragraphs first
             List<DocumentParagraph> paragraphs = paragraphRepository.findByDocumentIdOrderByParagraphIndexAsc(docId);
-            for (DocumentParagraph p : paragraphs) {
-                if (p.getContent() == null || p.getContent().isBlank()) continue;
-                allParagraphs.add(Map.of(
-                        "chunk_id", p.getId(),
+            if (!paragraphs.isEmpty()) {
+                for (DocumentParagraph p : paragraphs) {
+                    if (p.getContent() == null || p.getContent().isBlank()) continue;
+                    results.add(Map.of(
+                            "chunk_id", p.getId(),
+                            "document_id", docId,
+                            "document_title", doc.getTitle(),
+                            "content", p.getContent(),
+                            "score", 1.0
+                    ));
+                }
+            } else {
+                // No paragraphs — use document content directly
+                String content = doc.getContent();
+                if (content == null || content.isBlank()) continue;
+                results.add(Map.of(
+                        "chunk_id", docId + "_content",
                         "document_id", docId,
                         "document_title", doc.getTitle(),
-                        "content", p.getContent(),
-                        "paragraph_index", p.getParagraphIndex()
+                        "content", content,
+                        "score", 1.0
                 ));
             }
         }
-
-        if (allParagraphs.isEmpty()) {
-            // Fallback: use document content directly
-            List<Map<String, Object>> fallback = new ArrayList<>();
-            for (String docId : documentIds) {
-                Optional<Document> docOpt = documentRepository.findById(docId);
-                if (docOpt.isEmpty()) continue;
-                Document doc = docOpt.get();
-                String content = doc.getContent();
-                if (content == null || content.isBlank()) continue;
-                // Split into chunks of ~500 chars
-                List<String> chunks = splitIntoChunks(content, 500);
-                for (int i = 0; i < chunks.size(); i++) {
-                    fallback.add(Map.of(
-                            "chunk_id", docId + "_chunk_" + i,
-                            "document_id", docId,
-                            "document_title", doc.getTitle(),
-                            "content", chunks.get(i),
-                            "paragraph_index", i
-                    ));
-                }
-            }
-            allParagraphs = fallback;
-        }
-
-        // Simple keyword scoring
-        Set<String> keywords = extractKeywords(question);
-        List<Map<String, Object>> scored = allParagraphs.stream()
-                .map(p -> {
-                    String content = (String) p.get("content");
-                    long score = keywords.stream().filter(kw -> content.contains(kw)).count();
-                    Map<String, Object> result = new HashMap<>(p);
-                    result.put("score", keywords.isEmpty() ? 1.0 : (double) score / keywords.size());
-                    return result;
-                })
-                .filter(p -> ((double) p.get("score")) > 0 || keywords.isEmpty())
-                .sorted((a, b) -> Double.compare((double) b.get("score"), (double) a.get("score")))
-                .limit(5)
-                .collect(Collectors.toList());
-
-        // Normalize scores
-        double maxScore = scored.stream().mapToDouble(p -> (double) p.get("score")).max().orElse(1.0);
-        if (maxScore > 0) {
-            for (Map<String, Object> result : scored) {
-                double normalized = Math.min(1.0, (double) result.get("score") / maxScore * 0.95 + 0.05);
-                result.put("score", Math.round(normalized * 100.0) / 100.0);
-            }
-        } else {
-            for (Map<String, Object> result : scored) {
-                result.put("score", 0.5);
-            }
-        }
-
-        return scored;
-    }
-
-    private Set<String> extractKeywords(String text) {
-        Set<String> keywords = new LinkedHashSet<>();
-
-        // 1. Extract words split by delimiters (for English and mixed tokens)
-        for (String token : text.split("[\\s,，.。!！?？;；:：、\\-]+")) {
-            String trimmed = token.trim();
-            if (trimmed.length() >= 2) keywords.add(trimmed);
-        }
-
-        // 2. Extract Chinese n-grams (2-4 chars) for better matching
-        List<String> chineseSegments = new ArrayList<>();
-        StringBuilder chineseBuf = new StringBuilder();
-        for (int i = 0; i < text.length(); i++) {
-            char c = text.charAt(i);
-            if (Character.UnicodeScript.of(c) == Character.UnicodeScript.HAN) {
-                chineseBuf.append(c);
-            } else {
-                if (chineseBuf.length() > 0) {
-                    chineseSegments.add(chineseBuf.toString());
-                    chineseBuf.setLength(0);
-                }
-                // Also capture alphanumeric tokens (years like 2026, 26年, etc.)
-                if (Character.isLetterOrDigit(c)) {
-                    StringBuilder alnumBuf = new StringBuilder();
-                    while (i < text.length() && Character.isLetterOrDigit(text.charAt(i))) {
-                        alnumBuf.append(text.charAt(i));
-                        i++;
-                    }
-                    i--;
-                    String alnumToken = alnumBuf.toString();
-                    if (alnumToken.length() >= 2) keywords.add(alnumToken);
-                }
-            }
-        }
-        if (chineseBuf.length() > 0) {
-            chineseSegments.add(chineseBuf.toString());
-        }
-
-        // Generate bigrams and trigrams from Chinese segments
-        for (String segment : chineseSegments) {
-            keywords.add(segment); // full segment
-            for (int len = 2; len <= Math.min(4, segment.length()); len++) {
-                for (int j = 0; j <= segment.length() - len; j++) {
-                    keywords.add(segment.substring(j, j + len));
-                }
-            }
-        }
-
-        // Remove single-character tokens that are too short to be useful
-        keywords.removeIf(w -> w.length() < 2);
-
-        return keywords;
-    }
-
-    private List<String> splitIntoChunks(String content, int chunkSize) {
-        List<String> chunks = new ArrayList<>();
-        // Try splitting by paragraphs first
-        String[] paragraphs = content.split("\n{2,}");
-        StringBuilder current = new StringBuilder();
-        for (String para : paragraphs) {
-            if (current.length() + para.length() > chunkSize && current.length() > 0) {
-                chunks.add(current.toString().trim());
-                current.setLength(0);
-            }
-            if (current.length() > 0) current.append("\n");
-            current.append(para);
-        }
-        if (current.length() > 0) {
-            chunks.add(current.toString().trim());
-        }
-        // If paragraphs are too long, force-split by size
-        List<String> result = new ArrayList<>();
-        for (String chunk : chunks) {
-            if (chunk.length() <= chunkSize * 2) {
-                result.add(chunk);
-            } else {
-                for (int i = 0; i < chunk.length(); i += chunkSize) {
-                    result.add(chunk.substring(i, Math.min(i + chunkSize, chunk.length())));
-                }
-            }
-        }
-        return result.isEmpty() ? List.of(content.substring(0, Math.min(content.length(), chunkSize))) : result;
+        return results;
     }
 
     private String normalizeBaseUrl(String baseUrl) {
