@@ -918,15 +918,31 @@ function nodeToMarkdown(node: ChildNode): string {
 
 async function streamAssistantReply({
   messages,
+  context,
   onDelta,
 }: {
   messages: AssistantMessage[];
+  context?: string;
   onDelta: (delta: string) => void;
 }) {
   const settings = loadModelSettings();
   if (!settings.apiKey.trim() || !settings.baseUrl.trim() || !settings.defaultModel.trim()) {
     throw new Error("暂未配置模型");
   }
+
+  const allMessages: Array<{ role: string; content: string }> = [];
+  if (context && context.trim()) {
+    allMessages.push({
+      role: "system",
+      content: `你是一个智能写作助手，帮助用户解决写作相关的问题。以下是用户当前正在编辑的文档内容，请基于此内容与用户交互：\n\n${context}`,
+    });
+  }
+  allMessages.push(
+    ...messages.map((message) => ({
+      role: message.role,
+      content: message.content,
+    })),
+  );
 
   let response: Response;
   try {
@@ -939,12 +955,7 @@ async function streamAssistantReply({
         api_key: settings.apiKey,
         base_url: settings.baseUrl,
         model: settings.defaultModel,
-        messages: [
-          ...messages.map((message) => ({
-            role: message.role,
-            content: message.content,
-          })),
-        ],
+        messages: allMessages,
       }),
     });
   } catch (error) {
@@ -1030,6 +1041,7 @@ export function EditorPage({
   const loadingDocumentRef = useRef(false);
   const loadedDocumentIdRef = useRef<string | null>(null);
   const documentParagraphsRef = useRef<StoredDocumentParagraph[] | undefined>(documentParagraphs);
+  const documentContextRef = useRef<string>("");
 
   useEffect(() => {
     documentParagraphsRef.current = documentParagraphs;
@@ -1109,6 +1121,7 @@ export function EditorPage({
       loadingDocumentRef.current = true;
       setDocumentTitle("");
       onTitleChange?.("");
+      documentContextRef.current = "";
       editor.commands.setContent(initialContent);
       setBodyEmpty(true);
       window.setTimeout(() => {
@@ -1122,7 +1135,11 @@ export function EditorPage({
     const nextTitle = titleFromParagraphs(documentParagraphs, externalDocumentTitle || "");
     setDocumentTitle(nextTitle);
     onTitleChange?.(nextTitle);
-    editor.commands.setContent(markdownToHtml(bodyMarkdownFromParagraphs(documentParagraphs) || documentContent || ""));
+    const nextBody = bodyMarkdownFromParagraphs(documentParagraphs) || documentContent || "";
+    editor.commands.setContent(markdownToHtml(nextBody));
+    // 加载文档时初始化AI上下文
+    const title = nextTitle.trim();
+    documentContextRef.current = title ? `# ${title}\n\n${nextBody}` : nextBody;
     setBodyEmpty(isEditorBodyEmpty(editor));
     window.setTimeout(() => {
       setBodyEmpty(isEditorBodyEmpty(editor));
@@ -1202,6 +1219,10 @@ export function EditorPage({
           markdownToParagraphInputs(documentTitle, htmlToMarkdown(editor.getHTML()), documentParagraphsRef.current),
         );
         onDocumentSaved?.(saved);
+        // 保存成功后更新AI上下文
+        const body = htmlToMarkdown(editor.getHTML());
+        const title = documentTitle.trim();
+        documentContextRef.current = title ? `# ${title}\n\n${body}` : body;
         onSaveStateChange?.({
           label: `已保存 ${new Date(saved.last_saved_at).toLocaleTimeString("zh-CN", { hour: "2-digit", minute: "2-digit" })}`,
           status: "saved",
@@ -1285,6 +1306,15 @@ export function EditorPage({
     const content = assistantInput.trim();
     if (!content || assistantStreaming) return;
 
+    // 获取当前文档内容作为AI上下文
+    let currentContext = documentContextRef.current;
+    if (editor && !currentContext.trim()) {
+      const body = htmlToMarkdown(editor.getHTML());
+      const title = documentTitle.trim();
+      currentContext = title ? `# ${title}\n\n${body}` : body;
+      documentContextRef.current = currentContext;
+    }
+
     const userMessage: AssistantMessage = {
       id: crypto.randomUUID(),
       role: "user",
@@ -1304,6 +1334,7 @@ export function EditorPage({
     try {
       await streamAssistantReply({
         messages: nextMessages.filter((message) => message.role === "user" || message.content.trim()),
+        context: currentContext,
         onDelta: (delta) => {
           setAssistantMessages((current) =>
             current.map((message) =>

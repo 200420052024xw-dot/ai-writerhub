@@ -2,6 +2,7 @@ package com.writerhub.service;
 
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.writerhub.dto.request.AssistantChatRequest;
 import com.writerhub.dto.request.AssistantRequest;
 import com.writerhub.dto.response.AssistantResponse;
 import com.writerhub.dto.response.ChatMessageResponse;
@@ -9,6 +10,7 @@ import com.writerhub.entity.ChatMessage;
 import com.writerhub.exception.BusinessException;
 import com.writerhub.repository.ChatMessageRepository;
 import com.writerhub.security.UserContext;
+import jakarta.servlet.http.HttpServletResponse;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.http.*;
@@ -17,6 +19,12 @@ import org.springframework.web.client.RestTemplate;
 import org.springframework.web.servlet.mvc.method.annotation.SseEmitter;
 
 import java.io.IOException;
+import java.io.InputStream;
+import java.io.OutputStream;
+import java.net.URI;
+import java.net.http.HttpClient;
+import java.net.http.HttpRequest;
+import java.net.http.HttpResponse;
 import java.util.*;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
@@ -262,6 +270,59 @@ public class AssistantService {
         } catch (Exception e) {
             log.error("流式AI助手API调用异常", e);
             throw new BusinessException("AI助手服务暂时不可用", HttpStatus.SERVICE_UNAVAILABLE);
+        }
+    }
+
+    public void chat(AssistantChatRequest request, HttpServletResponse response) throws IOException {
+        response.setContentType("text/event-stream");
+        response.setCharacterEncoding("UTF-8");
+        response.setHeader("Cache-Control", "no-cache");
+        response.setHeader("X-Accel-Buffering", "no");
+
+        Map<String, Object> requestBody = new LinkedHashMap<>();
+        requestBody.put("model", request.getModel());
+        requestBody.put("messages", request.getMessages());
+        requestBody.put("temperature", 0.7);
+        requestBody.put("stream", true);
+
+        String url = normalizeBaseUrl(request.getBaseUrl()) + "/chat/completions";
+        String jsonBody = objectMapper.writeValueAsString(requestBody);
+
+        HttpClient client = HttpClient.newHttpClient();
+        HttpRequest httpRequest = HttpRequest.newBuilder()
+                .uri(URI.create(url))
+                .header("Content-Type", "application/json")
+                .header("Authorization", "Bearer " + request.getApiKey())
+                .POST(HttpRequest.BodyPublishers.ofString(jsonBody))
+                .build();
+
+        try {
+            HttpResponse<InputStream> httpResponse = client.send(httpRequest, HttpResponse.BodyHandlers.ofInputStream());
+
+            if (httpResponse.statusCode() >= 400) {
+                response.setStatus(httpResponse.statusCode());
+                try (InputStream errorStream = httpResponse.body();
+                     OutputStream os = response.getOutputStream()) {
+                    if (errorStream != null) {
+                        errorStream.transferTo(os);
+                        os.flush();
+                    }
+                }
+                return;
+            }
+
+            try (InputStream inputStream = httpResponse.body();
+                 OutputStream outputStream = response.getOutputStream()) {
+                byte[] buffer = new byte[4096];
+                int bytesRead;
+                while ((bytesRead = inputStream.read(buffer)) != -1) {
+                    outputStream.write(buffer, 0, bytesRead);
+                    outputStream.flush();
+                }
+            }
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+            throw new IOException("流式请求被中断", e);
         }
     }
 
