@@ -42,6 +42,9 @@ logs/
 storage/
 data/
 
+# Course design files (local only)
+file/
+
 # TypeScript build artifacts
 *.tsbuildinfo
 vite.config.d.ts
