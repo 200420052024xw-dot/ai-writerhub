@@ -502,6 +502,7 @@ export async function saveStoredDocument(
   if (!response.ok) {
     throw new Error(await response.text() || "Document save failed");
   }
+  invalidateDocumentListCache();
   return response.json();
 }
 
@@ -517,6 +518,7 @@ export async function saveStoredDocumentParagraphs(
   if (!response.ok) {
     throw new Error(await response.text() || "Document paragraphs save failed");
   }
+  invalidateDocumentListCache();
   return response.json();
 }
 
@@ -527,6 +529,7 @@ export async function indexStoredDocument(documentId: string): Promise<StoredDoc
   if (!response.ok) {
     throw new Error("Document index failed");
   }
+  invalidateDocumentListCache();
   return response.json();
 }
 
@@ -768,6 +771,7 @@ export async function uploadStoredDocument(payload: {
     const detail = await response.text();
     throw new Error(detail || "Document upload failed");
   }
+  invalidateDocumentListCache();
   return response.json();
 }
 
@@ -783,6 +787,7 @@ export async function quickUploadDocument(file: File): Promise<StoredDocumentDet
     const detail = await response.text();
     throw new Error(detail || "Quick upload failed");
   }
+  invalidateDocumentListCache();
   return response.json();
 }
 
@@ -807,5 +812,6 @@ export async function recognizeDocument(payload: {
     const detail = await response.text();
     throw new Error(detail || "Document recognize failed");
   }
+  invalidateDocumentListCache();
   return response.json();
 }

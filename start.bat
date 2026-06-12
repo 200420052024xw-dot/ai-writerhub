@@ -1,11 +1,7 @@
 @echo off
+setlocal
 title WriterHub Starter
-echo.
-echo ========================================
-echo    WriterHub Startup Script
-echo ========================================
-echo.
-echo Starting PowerShell script...
-echo.
-powershell -ExecutionPolicy Bypass -File "%~dp0start.ps1"
-pause
+
+powershell -NoProfile -ExecutionPolicy Bypass -File "%~dp0start.ps1"
+
+endlocal

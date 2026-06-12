@@ -1,151 +1,158 @@
 <#
 .SYNOPSIS
-    WriterHub startup script
-.DESCRIPTION
-    Start backend (Spring Boot) and frontend (Vite) on new ports.
-    Backend: 9090  Frontend: 5180
+    Start the WriterHub backend and frontend together.
+
+.USAGE
+    powershell -ExecutionPolicy Bypass -File .\start.ps1
+
+    Or from PowerShell:
+    . .\start.ps1
+    start
 #>
 
-# -- Config --
-$BACKEND_PORT  = 9090
-$FRONTEND_PORT = 5180
-$PROJECT_ROOT  = $PSScriptRoot
-$FRONTEND_DIR  = Join-Path $PROJECT_ROOT "frontend"
+$ErrorActionPreference = "Stop"
 
-# -- Helpers --
-function Write-Tag($tag, $color, $msg) {
-    Write-Host "[$tag] " -ForegroundColor $color -NoNewline
-    Write-Host $msg
+function Write-Tag {
+    param(
+        [Parameter(Mandatory = $true)][string]$Tag,
+        [Parameter(Mandatory = $true)][ConsoleColor]$Color,
+        [Parameter(Mandatory = $true)][AllowEmptyString()][string]$Message
+    )
+
+    Write-Host "[$Tag] " -ForegroundColor $Color -NoNewline
+    Write-Host $Message
 }
 
-function Test-PortInUse($port) {
-    $conn = Get-NetTCPConnection -LocalPort $port -ErrorAction SilentlyContinue
-    return $null -ne $conn
+function Test-CommandExists {
+    param([Parameter(Mandatory = $true)][string]$Name)
+    return $null -ne (Get-Command $Name -ErrorAction SilentlyContinue)
 }
 
-# -- Cleanup --
-$script:BackendJob  = $null
-$script:FrontendJob = $null
+function Test-PortInUse {
+    param([Parameter(Mandatory = $true)][int]$Port)
+    return $null -ne (Get-NetTCPConnection -LocalPort $Port -ErrorAction SilentlyContinue)
+}
 
-function Stop-Services {
-    Write-Tag "SHUTDOWN" Yellow "Stopping all services..."
-    if ($script:BackendJob) {
-        Stop-Job   -Id $script:BackendJob.Id  -ErrorAction SilentlyContinue
-        Remove-Job -Id $script:BackendJob.Id  -ErrorAction SilentlyContinue
-        Write-Tag "SHUTDOWN" Yellow "Backend stopped"
+function Stop-WriterHubJobs {
+    param(
+        [System.Management.Automation.Job]$BackendJob,
+        [System.Management.Automation.Job]$FrontendJob
+    )
+
+    foreach ($job in @($BackendJob, $FrontendJob)) {
+        if ($null -eq $job) {
+            continue
+        }
+
+        Stop-Job -Id $job.Id -ErrorAction SilentlyContinue
+        Remove-Job -Id $job.Id -Force -ErrorAction SilentlyContinue
     }
-    if ($script:FrontendJob) {
-        Stop-Job   -Id $script:FrontendJob.Id -ErrorAction SilentlyContinue
-        Remove-Job -Id $script:FrontendJob.Id -ErrorAction SilentlyContinue
-        Write-Tag "SHUTDOWN" Yellow "Frontend stopped"
-    }
-    Write-Tag "SHUTDOWN" Green "All services stopped. Bye!"
 }
 
-# -- Main --
 function Start-WriterHub {
+    param(
+        [int]$BackendPort = 9090,
+        [int]$FrontendPort = 5180
+    )
+
+    $projectRoot = $PSScriptRoot
+    if ([string]::IsNullOrWhiteSpace($projectRoot)) {
+        $projectRoot = (Get-Location).Path
+    }
+    $frontendDir = Join-Path $projectRoot "frontend"
+    $apiBaseUrl = "http://127.0.0.1:$BackendPort"
+
     Write-Host ""
     Write-Host "========================================" -ForegroundColor Cyan
-    Write-Host "   WriterHub  Startup Script"            -ForegroundColor Cyan
+    Write-Host "   WriterHub Startup" -ForegroundColor Cyan
     Write-Host "========================================" -ForegroundColor Cyan
     Write-Host ""
 
-    # Port check
-    if (Test-PortInUse $BACKEND_PORT) {
-        Write-Tag "ERROR" Red "Backend port $BACKEND_PORT is already in use!"
-        return
+    if (-not (Test-Path (Join-Path $projectRoot "pom.xml"))) {
+        throw "Cannot find pom.xml in $projectRoot"
     }
-    if (Test-PortInUse $FRONTEND_PORT) {
-        Write-Tag "ERROR" Red "Frontend port $FRONTEND_PORT is already in use!"
-        return
+    if (-not (Test-Path (Join-Path $frontendDir "package.json"))) {
+        throw "Cannot find frontend/package.json in $projectRoot"
     }
-
-    Write-Tag "CONFIG" Cyan "Backend  port: $BACKEND_PORT"
-    Write-Tag "CONFIG" Cyan "Frontend port: $FRONTEND_PORT"
-    Write-Host ""
-
-    # Start backend
-    Write-Tag "BACKEND" Green "Starting Spring Boot..."
-    $script:BackendJob = Start-Job -Name "Backend" -ScriptBlock {
-        param($root, $port)
-        Set-Location $root
-        & mvn spring-boot:run -DskipTests "-Dspring-boot.run.arguments=--server.port=$port" 2>&1
-    } -ArgumentList $PROJECT_ROOT, $BACKEND_PORT
-
-    # Start frontend
-    Write-Tag "FRONTEND" Green "Starting Vite..."
-    $script:FrontendJob = Start-Job -Name "Frontend" -ScriptBlock {
-        param($dir, $port, $apiBase)
-        Set-Location $dir
-        $env:VITE_API_BASE_URL = $apiBase
-        & npx vite --host 127.0.0.1 --port $port 2>&1
-    } -ArgumentList $FRONTEND_DIR, $FRONTEND_PORT, "http://127.0.0.1:$BACKEND_PORT"
-
-    # Wait
-    Write-Host ""
-    Write-Tag "WAIT" Cyan "Waiting for services to be ready..."
-    Start-Sleep -Seconds 8
-
-    $backendRunning  = $script:BackendJob.State  -eq "Running"
-    $frontendRunning = $script:FrontendJob.State -eq "Running"
-
-    Write-Host ""
-    Write-Host "========================================" -ForegroundColor Green
-    Write-Host "   Service Status"                        -ForegroundColor Green
-    Write-Host "----------------------------------------" -ForegroundColor Green
-
-    if ($backendRunning) {
-        Write-Host "   Backend : http://127.0.0.1:$BACKEND_PORT"  -ForegroundColor Yellow
-    } else {
-        Write-Host "   Backend : FAILED" -ForegroundColor Red
+    if (-not (Test-CommandExists "mvn")) {
+        throw "Maven command 'mvn' was not found. Install Maven or add it to PATH."
+    }
+    if (-not (Test-CommandExists "npm")) {
+        throw "Node command 'npm' was not found. Install Node.js or add it to PATH."
+    }
+    if (-not (Test-Path (Join-Path $frontendDir "node_modules"))) {
+        throw "frontend/node_modules was not found. Run 'npm install' in the frontend directory first."
+    }
+    if (Test-PortInUse $BackendPort) {
+        throw "Backend port $BackendPort is already in use."
+    }
+    if (Test-PortInUse $FrontendPort) {
+        throw "Frontend port $FrontendPort is already in use."
     }
 
-    if ($frontendRunning) {
-        Write-Host "   Frontend: http://127.0.0.1:$FRONTEND_PORT" -ForegroundColor Yellow
-    } else {
-        Write-Host "   Frontend: FAILED" -ForegroundColor Red
-    }
-
-    Write-Host "========================================" -ForegroundColor Green
-    Write-Host ""
-    Write-Tag "TIP" Cyan "Press Ctrl+C to stop all services"
+    Write-Tag "CONFIG" Cyan "Backend:  http://127.0.0.1:$BackendPort"
+    Write-Tag "CONFIG" Cyan "Frontend: http://127.0.0.1:$FrontendPort"
+    Write-Tag "CONFIG" Cyan "API base: $apiBaseUrl"
     Write-Host ""
 
-    # Stream logs
+    $backendJob = $null
+    $frontendJob = $null
+
     try {
+        Write-Tag "BACKEND" Green "Starting Spring Boot..."
+        $backendJob = Start-Job -Name "writerhub-backend" -ScriptBlock {
+            param($Root, $Port)
+            Set-Location $Root
+            & mvn spring-boot:run "-Dmaven.test.skip=true" "-Dspring-boot.run.arguments=--server.port=$Port"
+        } -ArgumentList $projectRoot, $BackendPort
+
+        Write-Tag "FRONTEND" Green "Starting Vite..."
+        $frontendJob = Start-Job -Name "writerhub-frontend" -ScriptBlock {
+            param($FrontendRoot, $Port, $ApiBase)
+            Set-Location $FrontendRoot
+            $env:VITE_API_BASE_URL = $ApiBase
+            & npm run dev -- --host 127.0.0.1 --port $Port
+        } -ArgumentList $frontendDir, $FrontendPort, $apiBaseUrl
+
+        Write-Host ""
+        Write-Tag "READY" Green "Services are starting. Open http://127.0.0.1:$FrontendPort"
+        Write-Tag "TIP" Yellow "Press Ctrl+C to stop both services."
+        Write-Host ""
+
         while ($true) {
-            Receive-Job -Id $script:BackendJob.Id  -ErrorAction SilentlyContinue | ForEach-Object {
-                Write-Tag "BACKEND" DarkGray $_
+            Receive-Job -Id $backendJob.Id -ErrorAction SilentlyContinue | ForEach-Object {
+                Write-Tag "BACKEND" DarkGray "$_"
             }
-            Receive-Job -Id $script:FrontendJob.Id -ErrorAction SilentlyContinue | ForEach-Object {
-                Write-Tag "FRONTEND" DarkGray $_
-            }
-
-            if ($script:BackendJob.State -ne "Running" -and $backendRunning) {
-                Write-Tag "ERROR" Red "Backend exited unexpectedly!"
-                $backendRunning = $false
-            }
-            if ($script:FrontendJob.State -ne "Running" -and $frontendRunning) {
-                Write-Tag "ERROR" Red "Frontend exited unexpectedly!"
-                $frontendRunning = $false
-            }
-            if (-not $backendRunning -and -not $frontendRunning) {
-                Write-Tag "ERROR" Red "All services have exited"
-                break
+            Receive-Job -Id $frontendJob.Id -ErrorAction SilentlyContinue | ForEach-Object {
+                Write-Tag "FRONTEND" DarkGray "$_"
             }
 
-            Start-Sleep -Seconds 2
+            if ($backendJob.State -notin @("Running", "NotStarted")) {
+                Receive-Job -Id $backendJob.Id -ErrorAction SilentlyContinue | ForEach-Object {
+                    Write-Tag "BACKEND" DarkGray "$_"
+                }
+                throw "Backend exited with state: $($backendJob.State)"
+            }
+            if ($frontendJob.State -notin @("Running", "NotStarted")) {
+                Receive-Job -Id $frontendJob.Id -ErrorAction SilentlyContinue | ForEach-Object {
+                    Write-Tag "FRONTEND" DarkGray "$_"
+                }
+                throw "Frontend exited with state: $($frontendJob.State)"
+            }
+
+            Start-Sleep -Seconds 1
         }
     }
     finally {
-        Stop-Services
+        Write-Host ""
+        Write-Tag "STOP" Yellow "Stopping WriterHub services..."
+        Stop-WriterHubJobs -BackendJob $backendJob -FrontendJob $frontendJob
+        Write-Tag "STOP" Green "Done."
     }
 }
 
-# -- Entry --
-try {
+if ($MyInvocation.InvocationName -ne ".") {
     Start-WriterHub
-}
-finally {
-    Stop-Services
+} else {
+    Set-Alias -Name start -Value Start-WriterHub -Option AllScope -Force
 }

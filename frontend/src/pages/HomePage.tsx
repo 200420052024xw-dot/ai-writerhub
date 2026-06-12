@@ -183,17 +183,13 @@ export function HomePage({ onFormatDocument, onOpenDocument, onTranslateDocument
 
   const retryRecognize = async (documentId: string) => {
     const settings = loadModelSettings();
-    if (!settings.apiKey.trim() || !settings.baseUrl.trim() || !settings.defaultModel.trim()) {
-      showMessage("请先在设置页配置支持图片输入的模型");
-      return;
-    }
     setRecognizingDocs((prev) => {
       const next = new Map(prev);
       next.delete(documentId);
       return new Map(next).set(documentId, { fileName: "", startTime: Date.now() });
     });
     try {
-      await Promise.race([
+      const recognized = await Promise.race([
         recognizeDocument({
           documentId,
           api_key: settings.apiKey,
@@ -205,6 +201,9 @@ export function HomePage({ onFormatDocument, onOpenDocument, onTranslateDocument
           setTimeout(() => reject(new Error("识别超时")), RECOGNIZE_TIMEOUT_MS),
         ),
       ]);
+      setDocuments((current) =>
+        current.map((doc) => (doc.id === documentId ? { ...doc, rag_status: recognized.rag_status, last_indexed_at: recognized.last_indexed_at } : doc)),
+      );
       showMessage("识别完成");
     } catch {
       showMessage("识别失败");
@@ -252,7 +251,6 @@ export function HomePage({ onFormatDocument, onOpenDocument, onTranslateDocument
     if (selectedFiles.length === 0) return;
 
     const settings = loadModelSettings();
-    const hasAiConfig = settings.apiKey.trim() && settings.baseUrl.trim() && settings.defaultModel.trim();
 
     const filesToUpload = [...selectedFiles];
     setLoading(true);
@@ -262,9 +260,7 @@ export function HomePage({ onFormatDocument, onOpenDocument, onTranslateDocument
     for (const file of filesToUpload) {
       try {
         const doc = await quickUploadDocument(file);
-        if (hasAiConfig) {
-          setRecognizingDocs((prev) => new Map(prev).set(doc.id, { fileName: file.name, startTime: Date.now() }));
-        }
+        setRecognizingDocs((prev) => new Map(prev).set(doc.id, { fileName: file.name, startTime: Date.now() }));
         uploaded.push({ docId: doc.id, file });
       } catch {
         showMessage(`${file.name} 上传失败`);
@@ -286,52 +282,58 @@ export function HomePage({ onFormatDocument, onOpenDocument, onTranslateDocument
     setLoading(false);
     if (fileInputRef.current) fileInputRef.current.value = "";
 
-    // 阶段2：如果有AI配置，后台并行视觉识别
-    if (hasAiConfig) {
-      const results = await Promise.allSettled(
-        uploaded.map(({ docId }) =>
-          Promise.race([
-            recognizeDocument({
-              documentId: docId,
-              api_key: settings.apiKey,
-              base_url: settings.baseUrl,
-              model: settings.defaultModel,
-              vision_model: settings.visionModel || undefined,
-            }),
-            new Promise<never>((_, reject) =>
-              setTimeout(() => reject(new Error("识别超时")), RECOGNIZE_TIMEOUT_MS),
-            ),
-          ]),
-        ),
-      );
+    const results = await Promise.allSettled(
+      uploaded.map(({ docId }) =>
+        Promise.race([
+          recognizeDocument({
+            documentId: docId,
+            api_key: settings.apiKey,
+            base_url: settings.baseUrl,
+            model: settings.defaultModel,
+            vision_model: settings.visionModel || undefined,
+          }),
+          new Promise<never>((_, reject) =>
+            setTimeout(() => reject(new Error("识别超时")), RECOGNIZE_TIMEOUT_MS),
+          ),
+        ]),
+      ),
+    );
 
-      let successCount = 0;
-      let failCount = 0;
-      results.forEach((result, index) => {
-        const docId = uploaded[index].docId;
-        if (result.status === "fulfilled") {
-          successCount++;
-        } else {
-          failCount++;
-        }
-        setRecognizingDocs((prev) => {
-          const next = new Map(prev);
-          next.delete(docId);
-          return next;
-        });
-      });
-
-      invalidateDocumentListCache();
-      await refresh(true);
-
-      if (failCount === 0) {
-        setCompleteMessage(`全部 ${successCount} 个文档解析完成`);
-        setShowCompleteModal(true);
+    let successCount = 0;
+    let failCount = 0;
+    const recognizedDocs = new Map<string, StoredDocumentDetail>();
+    results.forEach((result, index) => {
+      const docId = uploaded[index].docId;
+      if (result.status === "fulfilled") {
+        successCount++;
+        recognizedDocs.set(docId, result.value);
       } else {
-        showMessage(`${successCount} 个成功，${failCount} 个失败，请检查模型或文件`);
+        failCount++;
       }
+      setRecognizingDocs((prev) => {
+        const next = new Map(prev);
+        next.delete(docId);
+        return next;
+      });
+    });
+
+    setDocuments((current) =>
+      current.map((doc) => {
+        const recognized = recognizedDocs.get(doc.id);
+        return recognized
+          ? { ...doc, rag_status: recognized.rag_status, last_indexed_at: recognized.last_indexed_at }
+          : doc;
+      }),
+    );
+
+    invalidateDocumentListCache();
+    await refresh(true);
+
+    if (failCount === 0) {
+      setCompleteMessage(`全部 ${successCount} 个文档解析完成`);
+      setShowCompleteModal(true);
     } else {
-      showMessage(`已上传 ${uploaded.length} 个文档，请在设置页配置模型后再进行识别`);
+      showMessage(`${successCount} 个成功，${failCount} 个失败，请检查文件格式`);
     }
   };
 
@@ -371,8 +373,11 @@ export function HomePage({ onFormatDocument, onOpenDocument, onTranslateDocument
       current.map((doc) => (doc.id === documentId ? { ...doc, rag_status: "indexing" as const } : doc)),
     );
     try {
-      await indexStoredDocument(documentId);
-      await refresh();
+      const indexed = await indexStoredDocument(documentId);
+      setDocuments((current) =>
+        current.map((doc) => (doc.id === documentId ? { ...doc, rag_status: indexed.rag_status, last_indexed_at: indexed.last_indexed_at } : doc)),
+      );
+      await refresh(true);
       showMessage("解析完成");
     } catch {
       setDocuments((current) =>

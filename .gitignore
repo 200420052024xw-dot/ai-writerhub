@@ -33,6 +33,10 @@ Thumbs.db
 
 # Logs
 *.log
+logs/
+
+# Temp
+.tmp/
 
 # Storage (runtime data)
 storage/

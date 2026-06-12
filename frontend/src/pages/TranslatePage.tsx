@@ -277,6 +277,7 @@ export function TranslatePage({
   const [message, setMessage] = useState("");
   const [versions, setVersions] = useState<TranslationVersion[]>([]);
   const [jobs, setJobs] = useState<TranslationJob[]>([]);
+  const [submittingJobId, setSubmittingJobId] = useState<string | null>(null);
   const [previewPairs, setPreviewPairs] = useState<TranslationPair[]>([]);
 
   const [glossary, setGlossary] = useState<GlossaryEntry[]>(() => sourceDocument?.glossary ?? loadGlossary());
@@ -491,14 +492,29 @@ export function TranslatePage({
         pair,
       ]),
     );
-    return previewPairs.map((pair, index) => {
+    const sourcePairs = previewPairs.length > 0
+      ? previewPairs
+      : (granularity === "sentence" ? splitSentencesStable(sourceText) : splitBlankParagraphs(sourceText))
+          .map((source, index) => ({
+            paragraph_id: "",
+            sentence_index: granularity === "sentence" ? index : undefined,
+            source,
+            target: "",
+          }));
+    const fallbackPairs = sourcePairs.length > 0
+      ? sourcePairs
+      : sourceText.trim()
+        ? [{ source: sourceText.trim(), target: "" }]
+        : [];
+
+    return fallbackPairs.map((pair, index) => {
       const key = `${pair.paragraph_id || ""}:${pair.sentence_index ?? ""}`;
       const exact = translatedById.get(key);
       if (exact) return exact;
       const ordered = translated?.[index];
       return ordered ? { ...pair, target: ordered.target } : pair;
     });
-  }, [granularity, result, previewPairs]);
+  }, [granularity, result, previewPairs, sourceText]);
 
   const isActiveJob = (job: TranslationJob) => (
     job.status === "queued" || job.status === "running"
@@ -511,7 +527,7 @@ export function TranslatePage({
   ) ?? jobs.find(
     (job) => job.direction === direction && isActiveJob(job),
   );
-  const isLoading = Boolean(activeJob);
+  const isLoading = Boolean(activeJob) || submittingJobId !== null;
   const progress = activeJob
     ? { current: activeJob.completed_chunks, total: activeJob.total_chunks }
     : null;
@@ -539,6 +555,23 @@ export function TranslatePage({
         return;
       }
 
+      const localJobId = `local-${Date.now()}`;
+      const localJob: TranslationJob = {
+        id: localJobId,
+        document_id: sourceDocument.id,
+        direction,
+        granularity,
+        status: "running",
+        total_chunks: Math.max(1, pairs.length),
+        completed_chunks: 0,
+        error: "",
+        created_at: new Date().toISOString(),
+        updated_at: new Date().toISOString(),
+        completed_at: null,
+      };
+      setSubmittingJobId(localJobId);
+      setJobs((current) => [localJob, ...current.filter((item) => item.id !== localJobId)]);
+
       const job = await createTranslationJob(sourceDocument.id, {
         direction,
         granularity,
@@ -546,10 +579,21 @@ export function TranslatePage({
         glossary: glossary.length > 0 ? glossary : undefined,
         ai_config: aiConfig,
       });
-      setJobs((current) => [job, ...current.filter((item) => item.id !== job.id)]);
+      const workspace = await getTranslationWorkspace(sourceDocument.id);
+      setVersions(workspace.versions);
+      setJobs([job, ...workspace.jobs.filter((item) => item.id !== job.id && item.id !== localJobId)]);
     } catch {
+      setJobs((current) =>
+        current.map((item) =>
+          item.id.startsWith("local-")
+            ? { ...item, status: "failed", error: "Translation failed", completed_at: new Date().toISOString() }
+            : item,
+        ),
+      );
       setMessage("翻译失败，请检查后端服务或模型配置");
       window.setTimeout(() => setMessage(""), 2200);
+    } finally {
+      setSubmittingJobId(null);
     }
   };
 

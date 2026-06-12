@@ -185,6 +185,22 @@ export function AppShell({ healthState, user, onLogout, onUserChange }: AppShell
           onSaveStateChange={setSaveState}
           onStatsChange={setEditorStats}
           onDocumentSaved={(document) => {
+            invalidateDocumentListCache();
+            setFileList((current) =>
+              current.map((item) =>
+                item.id === document.id
+                  ? {
+                      ...item,
+                      title: document.title,
+                      content_hash: document.content_hash,
+                      rag_status: document.rag_status,
+                      language: document.language,
+                      last_saved_at: document.last_saved_at,
+                      last_indexed_at: document.last_indexed_at,
+                    }
+                  : item,
+              ),
+            );
             setEditorDocument((current) => {
               if (!current || current.id !== document.id) return current;
               userStorage.setItem("editorDocument", JSON.stringify(document));
